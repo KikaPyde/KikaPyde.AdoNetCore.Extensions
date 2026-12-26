@@ -11,28 +11,117 @@ namespace KikaPyde.AdoNetCore.Extensions
     public static partial class AdoNetCoreHelper
     {
         #region Using/UsingAsync
+        class UsingDbBatch<T>
+            : UsingObject<T>
+        {
+            private readonly DbBatch _dbBatch;
+            private readonly CommandBehavior? _commandBehavior;
+            private readonly Func<DbBatch, DbDataReader, T> _try;
+            private readonly Func<DbBatch, DbDataReader?, Exception, T>? _catch;
+            private DbDataReader? _dbDataReader;
+            public UsingDbBatch(
+                DbBatch dbBatch,
+                CommandBehavior? commandBehavior,
+                Func<DbBatch, DbDataReader, T> tryFunc,
+                Func<DbBatch, DbDataReader?, Exception, T>? catchFunc)
+            {
+                _dbBatch = dbBatch;
+                _commandBehavior = commandBehavior;
+                _try = tryFunc;
+                _catch = catchFunc;
+            }
+            protected override T Try()
+            {
+                _dbDataReader = _commandBehavior.HasValue
+                    ? _dbBatch.ExecuteReader(_commandBehavior.Value)
+                    : _dbBatch.ExecuteReader();
+                return _try(_dbBatch, _dbDataReader);
+            }
+            protected override bool CanCatch()
+                => _catch is not null;
+            protected override T Catch(Exception exception)
+            {
+                if (_catch is null)
+                    throw new NullReferenceException(nameof(_catch));
+                return _catch(_dbBatch, _dbDataReader, exception);
+            }
+            protected override void Finally()
+            {
+                if (_dbDataReader is not null)
+                {
+                    _dbDataReader.Close();
+                    _dbDataReader.Dispose();
+                }
+            }
+        }
+        class AsyncUsingDbBatch<T>
+            : AsyncUsingObject<T>
+        {
+            private readonly DbBatch _dbBatch;
+            private readonly CommandBehavior? _commandBehavior;
+            private readonly Func<DbBatch, DbDataReader, CancellationToken, Task<T>> _try;
+            private readonly Func<DbBatch, DbDataReader?, Exception, CancellationToken, Task<T>>? _catch;
+            private DbDataReader? _dbDataReader;
+            public AsyncUsingDbBatch(
+                DbBatch dbBatch,
+                CommandBehavior? commandBehavior,
+                Func<DbBatch, DbDataReader, CancellationToken, Task<T>> tryFunc,
+                Func<DbBatch, DbDataReader?, Exception, CancellationToken, Task<T>>? catchFunc)
+            {
+                _dbBatch = dbBatch;
+                _commandBehavior = commandBehavior;
+                _try = tryFunc;
+                _catch = catchFunc;
+            }
+            protected override async ValueTask<T> TryAsync(
+                CancellationToken cancellationToken = default)
+            {
+                _dbDataReader = _commandBehavior.HasValue
+                    ? await _dbBatch.ExecuteReaderAsync(_commandBehavior.Value, cancellationToken).ConfigureAwait(false)
+                    : await _dbBatch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                return await _try(_dbBatch, _dbDataReader, cancellationToken).ConfigureAwait(false);
+            }
+            protected override bool CanCatchAsync()
+                => _catch is not null;
+            protected override async ValueTask<T> CatchAsync(
+                Exception exception,
+                CancellationToken cancellationToken = default)
+            {
+                if (_catch is null)
+                    throw new NullReferenceException(nameof(_catch));
+                return await _catch(_dbBatch, _dbDataReader, exception, cancellationToken).ConfigureAwait(false);
+            }
+            protected override bool CanCreateException(
+                Exception tryException,
+                Exception catchException)
+                => !Equals(tryException, catchException);
+            protected override Exception CreateException(
+                Exception tryException,
+                Exception catchException)
+            {
+                return new AggregateException(tryException, catchException);
+            }
+            protected override async ValueTask FinallyAsync()
+            {
+                if (_dbDataReader is not null)
+                {
+                    await _dbDataReader.CloseAsync().ConfigureAwait(false);
+                    await _dbDataReader.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+        }
         public static T Using<T>(
             this DbBatch dbBatch,
             Func<DbBatch, DbDataReader, T> tryFunc,
             Func<DbBatch, DbDataReader?, Exception, T>? catchFunc = null,
             CommandBehavior? commandBehavior = null)
         {
-            DbDataReader? dbDataReader = null;
-            return TryCatchFinally(
-                tryFunc: () => tryFunc(
-                    dbBatch,
-                    dbDataReader = commandBehavior.HasValue
-                        ? dbBatch.ExecuteReader(commandBehavior.Value)
-                        : dbBatch.ExecuteReader()),
-                catchFunc: catchFunc is null ? null : tryException => catchFunc(dbBatch, dbDataReader, tryException),
-                finallyAction: () =>
-                {
-                    if (dbDataReader is not null)
-                    {
-                        dbDataReader.Close();
-                        dbDataReader.Dispose();
-                    }
-                });
+            var usingObject = new UsingDbBatch<T>(
+                dbBatch,
+                commandBehavior,
+                tryFunc,
+                catchFunc);
+            return usingObject.Invoke();
         }
         public static async Task<T> UsingAsync<T>(
             this DbBatch dbBatch,
@@ -41,24 +130,12 @@ namespace KikaPyde.AdoNetCore.Extensions
             CommandBehavior? commandBehavior = null,
             CancellationToken cancellationToken = default)
         {
-            DbDataReader? dbDataReader = null;
-            return await TryCatchFinallyAsync(
-                tryFunc: async (cancellationToken) => await tryFunc(
-                    dbBatch,
-                    dbDataReader = commandBehavior.HasValue
-                        ? await dbBatch.ExecuteReaderAsync(commandBehavior.Value, cancellationToken)
-                        : await dbBatch.ExecuteReaderAsync(cancellationToken),
-                    cancellationToken),
-                catchFunc: catchFunc is null ? null : async (tryException, cancellationToken) => await catchFunc(dbBatch, dbDataReader, tryException, cancellationToken),
-                finallyFunc: async () =>
-                {
-                    if (dbDataReader is not null)
-                    {
-                        await dbDataReader.CloseAsync();
-                        await dbDataReader.DisposeAsync();
-                    }
-                },
-                cancellationToken: cancellationToken);
+            var asyncUsingObject = new AsyncUsingDbBatch<T>(
+                dbBatch,
+                commandBehavior,
+                tryFunc,
+                catchFunc);
+            return await asyncUsingObject.InvokeAsync(cancellationToken).ConfigureAwait(false);
         }
         #endregion
         #region Execute

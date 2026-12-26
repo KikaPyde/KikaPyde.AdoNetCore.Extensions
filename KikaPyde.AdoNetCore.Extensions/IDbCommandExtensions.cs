@@ -6,28 +6,61 @@ namespace KikaPyde.AdoNetCore.Extensions
 {
     public static partial class AdoNetCoreHelper
     {
+        class UsingIDbCommand<T>
+            : UsingObject<T>
+        {
+            private readonly IDbCommand _dbCommand;
+            private readonly CommandBehavior? _commandBehavior;
+            private readonly Func<IDbCommand, IDataReader, T> _try;
+            private readonly Func<IDbCommand, IDataReader?, Exception, T>? _catch;
+            private IDataReader? _dbDataReader;
+            public UsingIDbCommand(
+                IDbCommand dbCommand,
+                CommandBehavior? commandBehavior,
+                Func<IDbCommand, IDataReader, T> tryFunc,
+                Func<IDbCommand, IDataReader?, Exception, T>? catchFunc)
+            {
+                _dbCommand = dbCommand;
+                _commandBehavior = commandBehavior;
+                _try = tryFunc;
+                _catch = catchFunc;
+            }
+            protected override T Try()
+            {
+                _dbDataReader = _commandBehavior.HasValue
+                    ? _dbCommand.ExecuteReader(_commandBehavior.Value)
+                    : _dbCommand.ExecuteReader();
+                return _try(_dbCommand, _dbDataReader);
+            }
+            protected override bool CanCatch()
+                => _catch is not null;
+            protected override T Catch(Exception exception)
+            {
+                if (_catch is null)
+                    throw new NullReferenceException(nameof(_catch));
+                return _catch(_dbCommand, _dbDataReader, exception);
+            }
+            protected override void Finally()
+            {
+                if (_dbDataReader is not null)
+                {
+                    _dbDataReader.Close();
+                    _dbDataReader.Dispose();
+                }
+            }
+        }
         public static T Using<T>(
             this IDbCommand dbCommand,
             Func<IDbCommand, IDataReader, T> tryFunc,
             Func<IDbCommand, IDataReader?, Exception, T>? catchFunc = null,
             CommandBehavior? commandBehavior = null)
         {
-            IDataReader? dataReader = null;
-            return TryCatchFinally(
-                tryFunc: () => tryFunc(
-                    dbCommand,
-                    dataReader = commandBehavior.HasValue
-                        ? dbCommand.ExecuteReader(commandBehavior.Value)
-                        : dbCommand.ExecuteReader()),
-                catchFunc: catchFunc is null ? null : tryException => catchFunc(dbCommand, dataReader, tryException),
-                finallyAction: () =>
-                {
-                    if (dataReader is not null)
-                    {
-                        dataReader.Close();
-                        dataReader.Dispose();
-                    }
-                });
+            var usingIDbCommand = new UsingIDbCommand<T>(
+                dbCommand,
+                commandBehavior,
+                tryFunc,
+                catchFunc);
+            return usingIDbCommand.Invoke();
         }
         #region Execute
         private static int ExecuteNonQuery(

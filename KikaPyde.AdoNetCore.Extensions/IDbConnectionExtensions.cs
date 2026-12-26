@@ -6,6 +6,20 @@ namespace KikaPyde.AdoNetCore.Extensions
 {
     public static partial class AdoNetCoreHelper
     {
+        public static IDbConnection EnsureOpen(
+            this IDbConnection dbConnection)
+        {
+            if (dbConnection.State is not ConnectionState.Open)
+                dbConnection.Open();
+            return dbConnection;
+        }
+        public static IDbConnection EnsureClose(
+            this IDbConnection dbConnection)
+        {
+            if (dbConnection.State is not ConnectionState.Closed)
+                dbConnection.Close();
+            return dbConnection;
+        }
         #region Using
         private static T InternalUsing<T>(
             this IDbConnection dbConnection,
@@ -18,16 +32,14 @@ namespace KikaPyde.AdoNetCore.Extensions
             CommandBehavior? commandBehavior = null,
             IUsingOptions? usingOptions = null)
         {
+            var connectionState = dbConnection.State;
             IDbTransaction? dbTransaction = null;
             IDbCommand? dbCommand = null;
             IDataReader? dataReader = null;
-            ConnectionState? connectionState = null;
             usingOptions = usingOptions ?? DefaultUsingOptions;
             try
             {
-                connectionState = dbConnection.State;
-                if (connectionState is not ConnectionState.Open)
-                    dbConnection.Open();
+                dbConnection.EnsureOpen();
                 if (allowDbTransaction)
                 {
                     dbTransaction = isolationLevel.HasValue
@@ -133,8 +145,8 @@ namespace KikaPyde.AdoNetCore.Extensions
                 dataReader?.Dispose();
                 dbCommand?.Dispose();
                 dbTransaction?.Dispose();
-                if (connectionState.HasValue && connectionState is not ConnectionState.Open)
-                    dbConnection.Close();
+                if (connectionState is ConnectionState.Closed)
+                    dbConnection.EnsureClose();
             }
         }
         public static T Using<T>(

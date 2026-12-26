@@ -9,6 +9,35 @@ namespace KikaPyde.AdoNetCore.Extensions
 {
     public static partial class AdoNetCoreHelper
     {
+        public static DbConnection EnsureOpen(
+            this DbConnection dbConnection)
+        {
+            if (dbConnection.State is not ConnectionState.Open)
+                dbConnection.Open();
+            return dbConnection;
+        }
+        public static async Task<DbConnection> EnsureOpenAsync(
+            this DbConnection dbConnection,
+            CancellationToken cancellationToken = default)
+        {
+            if (dbConnection.State is not ConnectionState.Open)
+                await dbConnection.OpenAsync(cancellationToken);
+            return dbConnection;
+        }
+        public static DbConnection EnsureClose(
+            this DbConnection dbConnection)
+        {
+            if (dbConnection.State is not ConnectionState.Closed)
+                dbConnection.Close();
+            return dbConnection;
+        }
+        public static async Task<DbConnection> EnsureCloseAsync(
+            this DbConnection dbConnection)
+        {
+            if (dbConnection.State is not ConnectionState.Closed)
+                await dbConnection.CloseAsync();
+            return dbConnection;
+        }
         #region Using
         private static T InternalUsing<T>(
             Func<DbConnection> factory,
@@ -57,19 +86,17 @@ namespace KikaPyde.AdoNetCore.Extensions
             CommandBehavior? commandBehavior,
             IUsingOptions? usingOptions)
         {
+            var connectionState = dbConnection.State;
             DbTransaction? dbTransaction = null;
             DbCommand? dbCommand = null;
 #if NET6_0_OR_GREATER
             DbBatch? dbBatch = null;
 #endif
             DbDataReader? dbDataReader = null;
-            ConnectionState? connectionState = null;
             usingOptions = usingOptions ?? DefaultUsingOptions;
             try
             {
-                connectionState = dbConnection.State;
-                if (connectionState is not ConnectionState.Open)
-                    dbConnection.Open();
+                dbConnection.EnsureOpen();
                 if (allowDbTransaction)
                 {
                     dbTransaction = isolationLevel.HasValue
@@ -216,7 +243,7 @@ namespace KikaPyde.AdoNetCore.Extensions
                         tryException,
                         catchException,
                     };
-                    if (catchException is not null && dbTransaction is not null && usingOptions.AllowTransactionRollbackOnFailCatchFunc)
+                    if (catchFunc is not null && dbTransaction is not null && usingOptions.AllowTransactionRollbackOnFailCatchFunc)
                     {
                         try
                         {
@@ -241,8 +268,8 @@ namespace KikaPyde.AdoNetCore.Extensions
 #endif
                 dbCommand?.Dispose();
                 dbTransaction?.Dispose();
-                if (connectionState.HasValue && connectionState is not ConnectionState.Open)
-                    dbConnection.Close();
+                if (connectionState is ConnectionState.Closed)
+                    dbConnection.EnsureClose();
             }
         }
         public static T Using<T>(
@@ -465,19 +492,17 @@ namespace KikaPyde.AdoNetCore.Extensions
             CancellationToken cancellationToken = default,
             CancellationToken? catchCancellationToken = default)
         {
+            var connectionState = dbConnection.State;
             DbTransaction? dbTransaction = null;
             DbCommand? dbCommand = null;
 #if NET6_0_OR_GREATER
             DbBatch? dbBatch = null;
 #endif
             DbDataReader? dbDataReader = null;
-            ConnectionState? connectionState = null;
             usingOptions = usingOptions ?? DefaultUsingOptions;
             try
             {
-                connectionState = dbConnection.State;
-                if (connectionState is not ConnectionState.Open)
-                    await dbConnection.OpenAsync(cancellationToken);
+                await dbConnection.EnsureOpenAsync(cancellationToken);
                 if (allowDbTransaction)
                 {
                     dbTransaction = isolationLevel.HasValue
@@ -655,8 +680,8 @@ namespace KikaPyde.AdoNetCore.Extensions
                     await dbCommand.DisposeAsync();
                 if (dbTransaction is not null)
                     await dbTransaction.DisposeAsync();
-                if (connectionState.HasValue && connectionState is not ConnectionState.Open)
-                    await dbConnection.CloseAsync();
+                if (connectionState is ConnectionState.Closed)
+                    await dbConnection.EnsureCloseAsync();
             }
         }
         public static async Task<T> UsingAsync<T>(
